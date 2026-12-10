@@ -24,7 +24,8 @@
 
 var CONFIG = {
   // Sua InfiniteTag, sem o $ da frente.
-  HANDLE: 'obrunaocostelanobafo',
+  // Conta do CNPJ desde 12/2026. A antiga (CPF do Bruno) era 'obrunaocostelanobafo'.
+  HANDLE: 'brunaocostelanobafo',
 
   // Endereço do cardápio, para onde o cliente volta depois de pagar.
   URL_SITE: 'https://brunaocostelanobafo-oss.github.io',
