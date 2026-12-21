@@ -352,8 +352,9 @@
         <p class="cartao__texto" id="enc-aviso"></p>
       </div>
       <details class="cartao enc-manual" id="enc-manual">
-        <summary class="cartao__titulo">➕ Lançar encomenda manualmente</summary>
-        <p class="cartao__texto">
+        <summary class="cartao__titulo" id="enc-m-titulo">➕ Lançar encomenda manualmente</summary>
+        <p class="cartao__texto enc-m-editando" id="enc-m-editando" hidden></p>
+        <p class="cartao__texto" id="enc-m-explica">
           Para pedidos combinados por fora (WhatsApp, Pix direto, dinheiro). Assim
           como no site, <strong>só entra com pagamento</strong>: informe o valor já
           recebido (sinal ou total).
@@ -420,6 +421,7 @@
           </label>
           <p class="erro-form" id="enc-m-erro" hidden></p>
           <button type="submit" class="botao botao--principal" id="btn-enc-m-salvar">Lançar encomenda</button>
+          <button type="button" class="botao" id="btn-enc-m-cancelar" hidden>Cancelar edição</button>
         </form>
       </details>
       <div class="tiles" id="enc-tiles"></div>

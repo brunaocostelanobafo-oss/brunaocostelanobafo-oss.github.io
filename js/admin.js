@@ -2867,6 +2867,10 @@
           ` Total ${reais(e.total)} · pago ${reais(e.pago)}${e.restante > 0 && encPaga(e) ? ` · falta ${reais(e.restante)}` : ''}` +
           `${e.forma_pagamento ? ' · ' + e.forma_pagamento : ''}`));
         texto.appendChild(dinheiro);
+        if (e.editado_em) {
+          const [d, h] = e.editado_em.split(' ');
+          texto.appendChild(el('div', 'registro__detalhe', `✏ Editada em ${d.split('-').reverse().slice(0, 2).join('/')}${h ? ' às ' + h : ''}`));
+        }
 
         const acoes = el('div', 'enc-acoes');
         if (encPaga(e)) {
@@ -2891,6 +2895,12 @@
           entregue.type = 'button';
           entregue.addEventListener('click', () => marcarEncomenda(e, 'entregue', !e.entregue_em));
           acoes.appendChild(entregue);
+        }
+        if (encPaga(e)) {
+          const editar = el('button', 'botao', '✏ Editar');
+          editar.type = 'button';
+          editar.addEventListener('click', () => abrirEdicaoEnc(e));
+          acoes.appendChild(editar);
         }
         const excluir = el('button', 'botao botao--perigo', '🗑 Excluir');
         excluir.type = 'button';
@@ -2918,8 +2928,11 @@
   }
 
 
-  /* ----- Lançamento manual de encomenda ----- */
+  /* ----- Lançamento manual de encomenda (o mesmo formulário serve para editar) ----- */
   let itensManual = []; // [{nome, preco, qtd}]
+  let encEditando = null;  // encomenda sendo editada; null = lançamento novo
+  let sairDaEdicaoEnc = () => {};
+  let abrirEdicaoEnc = () => {};
 
   function totalManual() {
     const itens = itensManual.reduce((t, i) => t + i.preco * i.qtd, 0);
@@ -3000,10 +3013,26 @@
       const itens = itensManual.map((i) => `${i.qtd}x ${i.nome}`);
       if (entrega && document.getElementById('enc-m-taxa').checked) itens.push('1x Taxa de entrega');
 
+      /* Na edição, o carimbo que o sistema pôs nas observações (ENCOMENDA …,
+         LANÇAMENTO MANUAL) fica; só o texto do cliente é trocado. */
+      let observacoes = document.getElementById('enc-m-obs').value.trim();
+      if (encEditando) {
+        const original = String(encEditando.observacoes || '');
+        let carimbo = '';
+        if (/^ENCOMENDA/.test(original)) {
+          const doCliente = obsDoCliente(original);
+          carimbo = doCliente ? original.slice(0, original.lastIndexOf(doCliente)) : original + ' ';
+        } else if (/^LANÇAMENTO MANUAL\./.test(original)) {
+          carimbo = 'LANÇAMENTO MANUAL. ';
+        }
+        observacoes = (carimbo + observacoes).trim();
+      }
+
       const botao = document.getElementById('btn-enc-m-salvar');
       botao.disabled = true;
       chamarServidor({
-        acao: 'encomenda-manual',
+        acao: encEditando ? 'encomenda-editar' : 'encomenda-manual',
+        order_nsu: encEditando ? encEditando.order_nsu : undefined,
         tipo: document.getElementById('enc-m-tipo').value,
         data_iso: dataIso,
         data_entrega: rotuloEntrega(dataIso),
@@ -3016,17 +3045,93 @@
         total,
         pago,
         forma: document.getElementById('enc-m-forma').value,
-        observacoes: document.getElementById('enc-m-obs').value.trim(),
+        observacoes,
       })
         .then(() => {
-          itensManual = [];
-          document.getElementById('form-enc-manual').reset();
-          atualizarVia();
+          sairDaEdicaoEnc();
           document.getElementById('enc-manual').open = false;
           carregarEncomendas();
         })
         .catch((e) => falhar(e.message))
         .finally(() => { botao.disabled = false; });
+    });
+
+    const caixa = document.getElementById('enc-manual');
+    const titulo = document.getElementById('enc-m-titulo');
+    const aviso = document.getElementById('enc-m-editando');
+    const explica = document.getElementById('enc-m-explica');
+    const salvar = document.getElementById('btn-enc-m-salvar');
+    const cancelar = document.getElementById('btn-enc-m-cancelar');
+
+    sairDaEdicaoEnc = () => {
+      encEditando = null;
+      itensManual = [];
+      document.getElementById('form-enc-manual').reset();
+      erro.hidden = true;
+      titulo.textContent = '➕ Lançar encomenda manualmente';
+      aviso.hidden = true;
+      explica.hidden = false;
+      salvar.textContent = 'Lançar encomenda';
+      cancelar.hidden = true;
+      atualizarVia();
+    };
+
+    abrirEdicaoEnc = (e) => {
+      sairDaEdicaoEnc();
+      encEditando = e;
+      document.getElementById('enc-m-tipo').value = e.tipo === 'confraternizacao' ? 'confraternizacao' : 'natal';
+      document.getElementById('enc-m-data').value = e.data_iso || '';
+      document.getElementById('enc-m-horario').value = e.horario || '';
+      document.getElementById('enc-m-cliente').value = e.cliente || '';
+      document.getElementById('enc-m-telefone').value = e.telefone || '';
+      const retirada = e.entrega_ou_retirada === 'Retirada';
+      document.querySelector(`input[name="enc-m-via"][value="${retirada ? 'retirada' : 'entrega'}"]`).checked = true;
+      document.getElementById('enc-m-endereco').value = retirada ? '' : (e.endereco || '');
+
+      // Itens: preço do cardápio atual; item que não existe mais fica com o
+      // valor que sobra do total, para o total não mudar sem querer.
+      const catalogo = itensVendaveis();
+      let taxa = false;
+      const semPreco = [];
+      for (const i of itensDaEncomenda(e.itens)) {
+        if (/^Taxa de entrega/.test(i.nome)) { taxa = true; continue; }
+        const achado = catalogo.find((x) => x.nome === i.nome);
+        const item = { nome: i.nome, preco: achado ? achado.preco : 0, qtd: i.qtd };
+        if (!achado) semPreco.push(item);
+        itensManual.push(item);
+      }
+      if (semPreco.length === 1) {
+        const conhecido = itensManual.reduce((t, i) => t + i.preco * i.qtd, 0) + (taxa && !retirada ? LOJA.taxaEntrega : 0);
+        const sobra = e.total - conhecido;
+        if (sobra > 0) semPreco[0].preco = Math.round(sobra / semPreco[0].qtd);
+      }
+      atualizarVia();
+      document.getElementById('enc-m-taxa').checked = taxa && !retirada;
+
+      campoPago.value = (e.pago / 100).toFixed(2).replace('.', ',');
+      const forma = document.getElementById('enc-m-forma');
+      forma.value = e.forma_pagamento;
+      if (forma.value !== e.forma_pagamento) {
+        if (e.forma_pagamento) { forma.appendChild(new Option(e.forma_pagamento)); forma.value = e.forma_pagamento; }
+        else forma.value = 'Pix';
+      }
+      document.getElementById('enc-m-obs').value = obsDoCliente(e.observacoes).replace(/^LANÇAMENTO MANUAL\.\s*/, '');
+      renderManual();
+
+      titulo.textContent = `✏ Editando a encomenda de ${e.cliente || 'sem nome'}`;
+      aviso.textContent = `Pedido ${e.order_nsu}. Ajuste o que mudou e clique em Salvar alterações. ` +
+        `Se o valor mudou, atualize também o "Valor já recebido". Isso não cobra nem devolve nada na InfinitePay.`;
+      aviso.hidden = false;
+      explica.hidden = true;
+      salvar.textContent = 'Salvar alterações';
+      cancelar.hidden = false;
+      caixa.open = true;
+      caixa.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    cancelar.addEventListener('click', () => {
+      sairDaEdicaoEnc();
+      caixa.open = false;
     });
     atualizarVia();
   }

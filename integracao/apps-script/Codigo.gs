@@ -99,6 +99,7 @@ function doPost(e) {
     if (corpo.acao === 'encomenda-marcar') return json(marcarEncomenda(corpo));
     if (corpo.acao === 'encomenda-manual') return json(lancarEncomendaManual(corpo));
     if (corpo.acao === 'encomenda-excluir') return json(excluirEncomenda(corpo));
+    if (corpo.acao === 'encomenda-editar') return json(editarEncomenda(corpo));
 
     // Sem 'acao' e com slug de fatura: é a InfinitePay avisando.
     if (corpo.invoice_slug || corpo.transaction_nsu) return json(receberWebhook(corpo));
@@ -619,6 +620,7 @@ var COLUNAS_ENC = [
   'forma_pagamento', 'observacoes',
   // Colunas acrescentadas depois (ficam no fim para não mexer nas linhas já gravadas)
   'tipo', 'data_iso', 'quitado_em', 'entregue_em',
+  'editado_em',
 ];
 
 function abaEncomendas() {
@@ -640,7 +642,7 @@ function abaEncomendas() {
   for (var c = 0; c < COLUNAS_ENC.length; c++) {
     if (cab[c] !== COLUNAS_ENC[c]) {
       folha.getRange(1, c + 1).setValue(COLUNAS_ENC[c]).setFontWeight('bold');
-      if (COLUNAS_ENC[c] === 'data_iso' || COLUNAS_ENC[c] === 'quitado_em' || COLUNAS_ENC[c] === 'entregue_em') {
+      if (COLUNAS_ENC[c] === 'data_iso' || COLUNAS_ENC[c] === 'quitado_em' || COLUNAS_ENC[c] === 'entregue_em' || COLUNAS_ENC[c] === 'editado_em') {
         folha.getRange(2, c + 1, 1000, 1).setNumberFormat('@'); // texto: o Sheets não vira data sozinho
       }
     }
@@ -756,6 +758,60 @@ function lancarEncomendaManual(dados) {
     data_iso: dados.data_iso,
   });
   return { ok: true, order_nsu: nsu };
+}
+
+/**
+ * Edita uma encomenda já registrada (cliente mudou itens, data, endereço…).
+ * dados: os mesmos campos do lançamento manual + order_nsu.
+ * Não mexe em pagamento na InfinitePay: só corrige a linha da aba Encomendas.
+ */
+function editarEncomenda(dados) {
+  if (!tokenConfere(dados.token)) return { ok: false, erro: 'Token inválido.' };
+  var total = Math.round(Number(dados.total) || 0);
+  var pago = Math.round(Number(dados.pago) || 0);
+  if (!dados.cliente) return { ok: false, erro: 'Informe o nome do cliente.' };
+  if (!dados.itens) return { ok: false, erro: 'Informe os itens.' };
+  if (total <= 0) return { ok: false, erro: 'O total precisa ser maior que zero.' };
+  if (pago <= 0) return { ok: false, erro: 'Informe o valor já recebido.' };
+  if (pago > total) return { ok: false, erro: 'O valor recebido não pode ser maior que o total.' };
+
+  var folha = abaEncomendas();
+  var valores = folha.getDataRange().getValues();
+  var col = function (nome) { return COLUNAS_ENC.indexOf(nome); };
+  for (var i = 1; i < valores.length; i++) {
+    if (String(valores[i][col('order_nsu')]) !== String(dados.order_nsu)) continue;
+    var linha = valores[i].slice(0, COLUNAS_ENC.length);
+    while (linha.length < COLUNAS_ENC.length) linha.push('');
+
+    var quitadoEm = linha[col('quitado_em')];
+    if (pago < total) quitadoEm = ''; // voltou a ter valor a receber
+    var sinalPct = (pago >= total && quitadoEm)
+      ? linha[col('sinal_percentual')]          // quitado na entrega: guarda o sinal original
+      : Math.round(pago * 100 / total);
+
+    linha[col('status')] = pago >= total ? (quitadoEm ? 'quitado' : 'pago 100%') : 'sinal pago';
+    linha[col('cliente')] = String(dados.cliente).slice(0, 120);
+    linha[col('telefone')] = String(dados.telefone || '');
+    linha[col('data_entrega')] = String(dados.data_entrega || '');
+    linha[col('horario')] = String(dados.horario || '');
+    linha[col('entrega_ou_retirada')] = dados.retirada ? 'Retirada' : 'Entrega';
+    linha[col('endereco')] = dados.retirada ? '' : String(dados.endereco || '');
+    linha[col('itens')] = String(dados.itens).slice(0, 2000);
+    linha[col('total_centavos')] = total;
+    linha[col('sinal_percentual')] = sinalPct;
+    linha[col('pago_centavos')] = pago;
+    linha[col('restante_centavos')] = Math.max(0, total - pago);
+    linha[col('forma_pagamento')] = String(dados.forma || '');
+    linha[col('observacoes')] = String(dados.observacoes || '').slice(0, 2000);
+    linha[col('tipo')] = dados.tipo === 'confraternizacao' ? 'confraternizacao' : 'natal';
+    linha[col('data_iso')] = /^\d{4}-\d{2}-\d{2}$/.test(dados.data_iso || '') ? dados.data_iso : linha[col('data_iso')];
+    linha[col('quitado_em')] = quitadoEm;
+    linha[col('editado_em')] = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd HH:mm');
+
+    folha.getRange(i + 1, 1, 1, COLUNAS_ENC.length).setValues([linha]);
+    return { ok: true };
+  }
+  return { ok: false, erro: 'Encomenda não encontrada.' };
 }
 
 /** Exclui uma encomenda da aba Encomendas (não desfaz o pagamento na InfinitePay). */
@@ -946,6 +1002,7 @@ function lerEncomendas() {
       tipo: String(l.tipo) || 'natal',
       quitado_em: String(l.quitado_em).slice(0, 10),
       entregue_em: String(l.entregue_em).slice(0, 10),
+      editado_em: String(l.editado_em || ''),
     });
   }
   return lista;
