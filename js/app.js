@@ -361,7 +361,7 @@
     const novos = {};
     if (completo) novos[`Combo Completo · ${sufixo}`] = completo;
     if (casal) novos[`Combo Casal · ${sufixo}`] = casal;
-    if (!Object.keys(novos).every((nome) => acharItem(nome))) return;
+    if (!Object.keys(novos).every((nome) => acharItem(nome) && !estaEsgotado(nome))) return;
 
     for (const nome of Object.keys(carrinho)) delete carrinho[nome];
     Object.assign(carrinho, novos);
@@ -844,8 +844,9 @@
   }
 
   function estaEsgotado(nome) {
-    // A lista de esgotados é do delivery do fim de semana; encomenda é para outra data.
-    if (emEncomendas()) return false;
+    /* Vale também nas encomendas (24/12/2026): o que a Tati trava no painel
+       sai do cardápio e das reservas. Antes as encomendas ignoravam a lista
+       e continuavam vendendo combos travados. */
     return esgotados.some((e) => e.toLowerCase() === String(nome).toLowerCase());
   }
 
